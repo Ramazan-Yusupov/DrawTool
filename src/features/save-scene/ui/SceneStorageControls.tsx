@@ -17,6 +17,7 @@ import { createPortal } from "react-dom";
 import { resetScene } from "@/entities/scene";
 import { boardActions } from "@/features/board-actions";
 import { componentLibraryDialogStore } from "@/features/component-library";
+import { CloudSyncStatus } from "@/features/cloud-projects";
 import { projectStore } from "@/features/projects";
 import { shortcutsHelpStore } from "@/features/shortcuts-help";
 import {
@@ -176,6 +177,8 @@ export function SceneStorageControls({
         </IconButton>
 
         <WorkspaceBackupStatus onOpen={() => setIsWorkspaceModalOpen(true)} />
+
+        <CloudSyncStatus />
 
         <IconButton
           aria-expanded={fileMenu.isOpen}

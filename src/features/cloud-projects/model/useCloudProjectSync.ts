@@ -13,6 +13,13 @@ import {
   uploadCloudDeletions,
   uploadCloudProjects,
 } from "./cloudProjectRepository";
+import { cloudSyncStore } from "./cloudSyncStore";
+
+function syncErrorMessage(reason: unknown) {
+  return reason instanceof Error
+    ? reason.message
+    : "Не удалось сохранить проект в облаке.";
+}
 
 export function mergeProjects(
   localProjects: DrawToolProject[],
@@ -44,18 +51,28 @@ export function useCloudProjectSync() {
     let disposed = false;
     let activeUserId: string | null = null;
     let syncing = false;
+    let uploading = false;
 
     const upload = debounce(async () => {
       const session = sessionStore.get();
-      if (disposed || session.status !== "authenticated" || syncing) return;
+      if (disposed || session.status !== "authenticated" || syncing || uploading) return;
 
+      uploading = true;
+      cloudSyncStore.set({ status: "syncing" });
       try {
         const deletions = getProjectDeletions();
         await uploadCloudDeletions(deletions);
         clearProjectDeletions(deletions.map(({ id }) => id));
         await uploadCloudProjects(session.user.id, await projectStore.getWorkspaceProjects());
-      } catch {
-        // IndexedDB remains the durable fallback. A later local change retries the upload.
+        cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
+      } catch (reason) {
+        cloudSyncStore.set(
+          navigator.onLine
+            ? { status: "error", message: syncErrorMessage(reason) }
+            : { status: "offline" },
+        );
+      } finally {
+        uploading = false;
       }
     }, 1_200);
 
@@ -73,6 +90,7 @@ export function useCloudProjectSync() {
 
       syncing = true;
       activeUserId = session.user.id;
+      cloudSyncStore.set({ status: "syncing" });
       try {
         const localProjects = await projectStore.getWorkspaceProjects();
         const cloud = await loadCloudProjects(session.user.id);
@@ -87,8 +105,14 @@ export function useCloudProjectSync() {
           clearProjectDeletions(localDeletions.map(({ id }) => id));
           await uploadCloudProjects(session.user.id, mergedProjects);
         }
-      } catch {
+        cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
+      } catch (reason) {
         activeUserId = null;
+        cloudSyncStore.set(
+          navigator.onLine
+            ? { status: "error", message: syncErrorMessage(reason) }
+            : { status: "offline" },
+        );
       } finally {
         syncing = false;
       }
@@ -98,6 +122,7 @@ export function useCloudProjectSync() {
       if (sessionStore.get().status !== "authenticated") {
         activeUserId = null;
         upload.cancel();
+        cloudSyncStore.set({ status: "local" });
       }
       void synchronize();
     }
@@ -109,11 +134,24 @@ export function useCloudProjectSync() {
 
     const unsubscribeSession = sessionStore.subscribe(handleSessionChange);
     const unsubscribeProjects = projectStore.subscribe(handleProjectChange);
+    function handleOffline() {
+      if (sessionStore.get().status === "authenticated") {
+        cloudSyncStore.set({ status: "offline" });
+      }
+    }
+    function handleOnline() {
+      activeUserId = null;
+      void synchronize();
+    }
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
     void synchronize();
 
     return () => {
       disposed = true;
       upload.cancel();
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
       unsubscribeSession();
       unsubscribeProjects();
     };
