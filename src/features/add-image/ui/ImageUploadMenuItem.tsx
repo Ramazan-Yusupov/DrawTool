@@ -69,7 +69,7 @@ export function ImageUploadMenuItem({
       {button}
 
       <input
-        accept="image/*"
+        accept="image/png,image/jpeg,image/webp,image/gif"
         className="hidden"
         multiple
         onChange={(event) => {

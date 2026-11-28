@@ -10,3 +10,4 @@ export { round } from "./math/round";
 export { debounce } from "./performance/debounce";
 export { cancelIdleCallback, scheduleIdleCallback } from "./performance/idleCallback";
 export { rafThrottle } from "./performance/rafThrottle";
+export { isSafeExternalUrl, normalizeExternalUrl } from "./url/normalizeExternalUrl";

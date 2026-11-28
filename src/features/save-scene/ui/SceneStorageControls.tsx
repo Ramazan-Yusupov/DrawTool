@@ -12,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { resetScene } from "@/entities/scene";
 import { boardActions } from "@/features/board-actions";
@@ -45,11 +46,13 @@ const FILE_MENU_WIDTH = 240;
 
 type SceneStorageControlsProps = {
   isLayersOpen?: boolean;
+  leadingControl?: ReactNode;
   onToggleLayers?: () => void;
 };
 
 export function SceneStorageControls({
   isLayersOpen = false,
+  leadingControl,
   onToggleLayers,
 }: SceneStorageControlsProps) {
   const fileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -126,6 +129,8 @@ export function SceneStorageControls({
   return (
     <>
       <Panel className="absolute left-34 top-20 z-20 flex items-center gap-1 rounded-2xl border border-border/90 bg-panel/92 p-1.5 shadow-panel backdrop-blur-xl max-sm:left-2 sm:top-4 max-lg:left-33 max-lg:gap-0.5">
+        {leadingControl}
+
         <IconButton
           aria-label="Открыть проекты"
           className="grid size-9 place-items-center rounded-xl text-text transition-colors hover:bg-control/85"

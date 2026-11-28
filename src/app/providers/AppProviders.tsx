@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { PropsWithChildren } from "react";
+import { sessionStore } from "@/entities/session";
 import { boardActions } from "@/features/board-actions";
 import { APP_CONFIG, ENV } from "@/shared/config";
 
@@ -13,6 +14,8 @@ export function AppProviders({ children }: PropsWithChildren) {
     document.title = ENV.appName || APP_CONFIG.name;
     boardActions.restoreSceneFromShareHash();
   }, []);
+
+  useEffect(() => sessionStore.initialize(), []);
 
   return children;
 }

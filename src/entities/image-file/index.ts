@@ -1,4 +1,9 @@
-export { createImageFile } from "./model/createImageFile";
+export {
+  ALLOWED_IMAGE_TYPES,
+  createImageFile,
+  MAX_IMAGE_FILE_SIZE,
+  validateImageFile,
+} from "./model/createImageFile";
 export { imageFileStore } from "./model/imageFileStore";
 export { getImageDimensions } from "./lib/getImageDimensions";
 export { loadImage } from "./lib/loadImage";

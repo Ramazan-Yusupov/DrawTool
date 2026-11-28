@@ -1,6 +1,7 @@
 export { createScene } from "./model/createScene";
 export { deserializeScene, deserializeSceneState } from "./lib/deserializeScene";
 export { serializeScene } from "./lib/serializeScene";
+export { getSceneValidationIssues, validateScene } from "./lib/validateScene";
 export { sceneStore } from "./model/sceneStore";
 export { resetScene } from "./model/resetScene";
 export {

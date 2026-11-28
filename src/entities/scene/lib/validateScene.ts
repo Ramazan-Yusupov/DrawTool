@@ -1,4 +1,5 @@
 import type { SceneFile } from "./serializeScene";
+import { isSafeExternalUrl } from "@/shared/lib";
 
 const ELEMENT_TYPES = new Set([
   "rectangle",
@@ -51,10 +52,20 @@ const ADVANCED_KINDS = new Set([
 ]);
 
 const MAX_ELEMENTS = 5000;
+const MAX_LAYERS = 100;
 const MAX_POINTS = 5000;
 const MAX_WAYPOINTS = 64;
 const MAX_CELLS = 2500;
-const MAX_DATA_URL_LENGTH = 8_000_000;
+const MAX_DATA_URL_LENGTH = 14_000_000;
+const MAX_ID_LENGTH = 200;
+const MAX_TITLE_LENGTH = 500;
+const MAX_TEXT_LENGTH = 100_000;
+const MAX_URL_LENGTH = 2_048;
+const MAX_TAGS = 100;
+const MAX_TAG_LENGTH = 200;
+const MAX_METADATA_ENTRIES = 100;
+const MAX_METADATA_KEY_LENGTH = 128;
+const MAX_METADATA_VALUE_LENGTH = 2_000;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -64,6 +75,10 @@ function isRecord(value: unknown): value is JsonRecord {
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function isBoundedString(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.length <= maxLength;
 }
 
 function isOptionalFiniteNumber(value: unknown) {
@@ -97,7 +112,12 @@ function isMetadata(value: unknown) {
   return (
     value === undefined ||
     (isRecord(value) &&
-      Object.values(value).every((item) => typeof item === "string"))
+      Object.entries(value).length <= MAX_METADATA_ENTRIES &&
+      Object.entries(value).every(
+        ([key, item]) =>
+          key.length <= MAX_METADATA_KEY_LENGTH &&
+          isBoundedString(item, MAX_METADATA_VALUE_LENGTH),
+      ))
   );
 }
 
@@ -144,7 +164,7 @@ function validateBaseElement(element: JsonRecord, index: number) {
   const issues: string[] = [];
   const path = `elements[${index}]`;
 
-  if (typeof element.id !== "string" || element.id.trim() === "") {
+  if (!isBoundedString(element.id, MAX_ID_LENGTH) || element.id.trim() === "") {
     issues.push(`${path}.id должен быть непустой строкой.`);
   }
   if (typeof element.type !== "string" || !ELEMENT_TYPES.has(element.type)) {
@@ -170,17 +190,25 @@ function validateBaseElement(element: JsonRecord, index: number) {
   if (element.layerId !== undefined && typeof element.layerId !== "string") {
     issues.push(`${path}.layerId должен быть строкой.`);
   }
-  if (element.link !== undefined && typeof element.link !== "string") {
-    issues.push(`${path}.link должен быть строкой.`);
+  if (
+    element.link !== undefined &&
+    (!isBoundedString(element.link, MAX_URL_LENGTH) || !isSafeExternalUrl(element.link))
+  ) {
+    issues.push(`${path}.link должен быть безопасной HTTP(S)-ссылкой.`);
   }
-  if (element.label !== undefined && typeof element.label !== "string") {
+  if (element.label !== undefined && !isBoundedString(element.label, MAX_TITLE_LENGTH)) {
     issues.push(`${path}.label должен быть строкой.`);
   }
   if (element.locked !== undefined && typeof element.locked !== "boolean") {
     issues.push(`${path}.locked должен быть boolean.`);
   }
-  if (element.tags !== undefined && !isStringArray(element.tags)) {
-    issues.push(`${path}.tags должен быть массивом строк.`);
+  if (
+    element.tags !== undefined &&
+    (!isStringArray(element.tags) ||
+      element.tags.length > MAX_TAGS ||
+      element.tags.some((tag) => tag.length > MAX_TAG_LENGTH))
+  ) {
+    issues.push(`${path}.tags содержит слишком много или слишком длинные значения.`);
   }
   if (!isMetadata(element.metadata)) {
     issues.push(`${path}.metadata должен быть объектом строковых значений.`);
@@ -256,7 +284,7 @@ function validateTypedElement(element: JsonRecord, index: number) {
       }
       break;
     case "text":
-      if (typeof element.text !== "string") {
+      if (!isBoundedString(element.text, MAX_TEXT_LENGTH)) {
         issues.push(`${path}.text должен быть строкой.`);
       }
       if (!isOptionalFiniteNumber(element.fontSize)) {
@@ -276,7 +304,7 @@ function validateTypedElement(element: JsonRecord, index: number) {
       break;
     case "sticky":
     case "callout":
-      if (typeof element.text !== "string") {
+      if (!isBoundedString(element.text, MAX_TEXT_LENGTH)) {
         issues.push(`${path}.text должен быть строкой.`);
       }
       if (!isOptionalFiniteNumber(element.fontSize)) {
@@ -311,29 +339,39 @@ function validateTypedElement(element: JsonRecord, index: number) {
         issues.push(`${path}.cells должен быть массивом строк.`);
       } else if (element.cells.length > MAX_CELLS) {
         issues.push(`${path}.cells слишком большой для безопасного импорта.`);
+      } else if (
+        isFiniteNumber(element.rows) &&
+        isFiniteNumber(element.columns) &&
+        Number.isInteger(element.rows) &&
+        Number.isInteger(element.columns) &&
+        element.cells.length !== element.rows * element.columns
+      ) {
+        issues.push(`${path}.cells не соответствует количеству строк и столбцов.`);
+      } else if (element.cells.some((cell) => cell.length > MAX_TEXT_LENGTH)) {
+        issues.push(`${path}.cells содержит слишком длинное значение.`);
       }
       if (!isOptionalFiniteNumber(element.fontSize)) {
         issues.push(`${path}.fontSize должен быть конечным числом.`);
       }
       break;
     case "frame":
-      if (typeof element.name !== "string") {
+      if (!isBoundedString(element.name, MAX_TITLE_LENGTH)) {
         issues.push(`${path}.name должен быть строкой.`);
       }
       break;
     case "embed":
-      if (typeof element.url !== "string") {
-        issues.push(`${path}.url должен быть строкой.`);
+      if (!isBoundedString(element.url, MAX_URL_LENGTH) || !isSafeExternalUrl(element.url)) {
+        issues.push(`${path}.url должен быть безопасной HTTP(S)-ссылкой.`);
       }
-      if (element.title !== undefined && typeof element.title !== "string") {
+      if (element.title !== undefined && !isBoundedString(element.title, MAX_TITLE_LENGTH)) {
         issues.push(`${path}.title должен быть строкой.`);
       }
       break;
     case "markdown":
-      if (typeof element.title !== "string") {
+      if (!isBoundedString(element.title, MAX_TITLE_LENGTH)) {
         issues.push(`${path}.title должен быть строкой.`);
       }
-      if (typeof element.content !== "string") {
+      if (!isBoundedString(element.content, MAX_TEXT_LENGTH)) {
         issues.push(`${path}.content должен быть строкой.`);
       }
       if (!isOptionalFiniteNumber(element.fontSize)) {
@@ -345,17 +383,17 @@ function validateTypedElement(element: JsonRecord, index: number) {
         if (typeof element.kind !== "string" || !ADVANCED_KINDS.has(element.kind)) {
           issues.push(`${path}.kind содержит неизвестный advanced shape.`);
         }
-        if (typeof element.title !== "string") {
+        if (!isBoundedString(element.title, MAX_TITLE_LENGTH)) {
           issues.push(`${path}.title должен быть строкой.`);
         }
-        if (!isStringArray(element.body)) {
+        if (!isStringArray(element.body) || element.body.some((line) => line.length > MAX_TEXT_LENGTH)) {
           issues.push(`${path}.body должен быть массивом строк.`);
         }
       } else {
-        if (typeof element.title !== "string") {
+        if (!isBoundedString(element.title, MAX_TITLE_LENGTH)) {
           issues.push(`${path}.title должен быть строкой.`);
         }
-        if (typeof element.code !== "string") {
+        if (!isBoundedString(element.code, MAX_TEXT_LENGTH)) {
           issues.push(`${path}.code должен быть строкой.`);
         }
         if (typeof element.language !== "string") {
@@ -425,10 +463,10 @@ function validateLayer(layer: unknown, index: number) {
   if (!isRecord(layer)) {
     return [`${path} должен быть объектом.`];
   }
-  if (typeof layer.id !== "string" || layer.id.trim() === "") {
+  if (!isBoundedString(layer.id, MAX_ID_LENGTH) || layer.id.trim() === "") {
     issues.push(`${path}.id должен быть непустой строкой.`);
   }
-  if (typeof layer.name !== "string" || layer.name.trim() === "") {
+  if (!isBoundedString(layer.name, MAX_TITLE_LENGTH) || layer.name.trim() === "") {
     issues.push(`${path}.name должен быть непустой строкой.`);
   }
   if (typeof layer.visible !== "boolean") {
@@ -470,6 +508,9 @@ export function getSceneValidationIssues(value: unknown) {
     issues.push("layers должен быть массивом.");
   }
   if (Array.isArray(value.layers)) {
+    if (value.layers.length > MAX_LAYERS) {
+      issues.push(`Сцена содержит больше ${MAX_LAYERS} слоёв.`);
+    }
     const layerIds = new Set<string>();
 
     value.layers.forEach((layer, index) => {
@@ -501,6 +542,8 @@ export function getSceneValidationIssues(value: unknown) {
   const ids = new Set<string>();
   const parentIds = new Set<string>();
   const bindingIds = new Set<string>();
+  const calloutTargetIds = new Set<string>();
+  const parentsById = new Map<string, string>();
   const layerIds = new Set(
     Array.isArray(value.layers)
       ? value.layers
@@ -525,7 +568,13 @@ export function getSceneValidationIssues(value: unknown) {
       }
       ids.add(item.id);
     }
-    if (typeof item.parentId === "string") parentIds.add(item.parentId);
+    if (typeof item.parentId === "string") {
+      parentIds.add(item.parentId);
+      if (typeof item.id === "string") parentsById.set(item.id, item.parentId);
+    }
+    if (item.type === "callout" && typeof item.targetId === "string") {
+      calloutTargetIds.add(item.targetId);
+    }
     if (
       layerIds.size > 0 &&
       typeof item.layerId === "string" &&
@@ -552,6 +601,24 @@ export function getSceneValidationIssues(value: unknown) {
   bindingIds.forEach((elementId) => {
     if (!ids.has(elementId)) {
       issues.push(`binding "${elementId}" ссылается на отсутствующий элемент.`);
+    }
+  });
+  calloutTargetIds.forEach((elementId) => {
+    if (!ids.has(elementId)) {
+      issues.push(`targetId "${elementId}" ссылается на отсутствующий элемент.`);
+    }
+  });
+  parentsById.forEach((_, elementId) => {
+    const visited = new Set<string>();
+    let currentId: string | undefined = elementId;
+
+    while (currentId !== undefined) {
+      if (visited.has(currentId)) {
+        issues.push(`parentId образует цикл для элемента "${elementId}".`);
+        break;
+      }
+      visited.add(currentId);
+      currentId = parentsById.get(currentId);
     }
   });
 

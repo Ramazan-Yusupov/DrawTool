@@ -1,6 +1,11 @@
 import { createImage } from "@/entities/element";
 import type { ImageElement } from "@/entities/element";
-import { createImageFile, imageFileStore } from "@/entities/image-file";
+import {
+  ALLOWED_IMAGE_TYPES,
+  createImageFile,
+  imageFileStore,
+  validateImageFile,
+} from "@/entities/image-file";
 import { historyStore } from "@/entities/history";
 import { findContainingFrame, sceneStore } from "@/entities/scene";
 import { selectionStore } from "@/entities/selection";
@@ -8,6 +13,7 @@ import type { Point } from "@/shared/types";
 
 const MAX_INSERTED_IMAGE_DIMENSION = 720;
 const IMAGE_STACK_OFFSET = 28;
+const MAX_IMAGE_FILES_PER_INSERT = 10;
 
 type ImagePlacement = {
   height: number;
@@ -38,15 +44,24 @@ function getImagePlacement(
 
 /** Returns image files only, so drag-and-drop and clipboard handlers share one filter. */
 export function getSupportedImageFiles(files: Iterable<File>) {
-  return [...files].filter((file) => file.type.startsWith("image/"));
+  return [...files].filter((file) =>
+    ALLOWED_IMAGE_TYPES.includes(file.type as (typeof ALLOWED_IMAGE_TYPES)[number]),
+  );
 }
 
 /** Adds local images as portable scene elements in one undoable history entry. */
 export async function addImageFiles(files: Iterable<File>, anchor: Point) {
-  const supportedFiles = getSupportedImageFiles(files);
+  const selectedFiles = [...files];
+
+  if (selectedFiles.length > MAX_IMAGE_FILES_PER_INSERT) {
+    throw new Error(`За один раз можно добавить не больше ${MAX_IMAGE_FILES_PER_INSERT} изображений.`);
+  }
+
+  selectedFiles.forEach(validateImageFile);
+  const supportedFiles = getSupportedImageFiles(selectedFiles);
 
   if (supportedFiles.length === 0) {
-    throw new Error("Выберите изображение в формате PNG, JPG, WebP, GIF или SVG.");
+    throw new Error("Выберите изображение в формате PNG, JPG, WebP или GIF.");
   }
 
   const imageFiles = await Promise.all(supportedFiles.map(createImageFile));

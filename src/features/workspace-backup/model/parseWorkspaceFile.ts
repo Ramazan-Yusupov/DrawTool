@@ -20,6 +20,7 @@ const TOOL_IDS = new Set<ToolId>([
   "triangle", "hexagon", "badge", "star", "cloud", "line", "arrow", "measure", "sticky",
   "callout", "table", "frame", "embed",
 ]);
+const MAX_WORKSPACE_FILE_SIZE = 100 * 1024 * 1024;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -149,6 +150,9 @@ export function parseWorkspaceSource(source: string): DrawToolWorkspace {
 export async function parseWorkspaceFile(file: File) {
   if (!file.name.toLowerCase().endsWith(".json") && file.type !== "application/json") {
     throw new Error("Выберите JSON-файл резервной копии DrawTool.");
+  }
+  if (file.size > MAX_WORKSPACE_FILE_SIZE) {
+    throw new Error("Размер резервной копии не должен превышать 100 МБ.");
   }
   return parseWorkspaceSource(await file.text());
 }

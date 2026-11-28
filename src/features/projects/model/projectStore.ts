@@ -20,6 +20,7 @@ import {
 } from "./projectRepository";
 import { MAX_PROJECTS } from "./types";
 import type { DrawToolProject, ProjectsState } from "./types";
+import { recordProjectDeletion } from "./projectDeletions";
 
 type ProjectsListener = () => void;
 
@@ -302,6 +303,7 @@ export const projectStore = {
 
   async deleteProject(id: string) {
     try {
+      recordProjectDeletion(id);
       await removeProject(id);
       const projects = await refreshProjects();
 
