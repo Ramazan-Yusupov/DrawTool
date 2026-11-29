@@ -1,6 +1,6 @@
 import { Eye, EyeOff, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { useSession } from "@/entities/session";
 import { authActions } from "@/features/auth";
 import { ROUTE_PATHS } from "@/app/routes/routePaths";
@@ -11,12 +11,17 @@ type AuthPageProps = { mode: "forgot" | "login" | "register" | "reset" };
 export function AuthPage({ mode }: AuthPageProps) {
   const session = useSession();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    searchParams.get("reason") === "otp_expired"
+      ? "Ссылка восстановления недействительна или уже использована. Запросите новую."
+      : null,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isRegister = mode === "register";

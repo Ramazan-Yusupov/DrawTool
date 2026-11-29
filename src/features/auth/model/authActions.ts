@@ -29,6 +29,9 @@ export function authErrorMessage(error: AuthErrorLike) {
   if (normalized.includes("rate limit") || normalized.includes("too many")) {
     return "Слишком много попыток. Попробуйте позже.";
   }
+  if (normalized.includes("otp_expired") || normalized.includes("expired")) {
+    return "Ссылка восстановления недействительна или уже использована. Запросите новую.";
+  }
   if (
     normalized.includes("database error saving new user") ||
     normalized.includes("unexpected_failure")
@@ -94,6 +97,16 @@ export const authActions = {
     const supabase = await requireSupabase();
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw new Error(authErrorMessage(error));
+  },
+
+  async verifyRecoveryToken(tokenHash: string) {
+    const supabase = await requireSupabase();
+    const { data, error } = await supabase.auth.verifyOtp({
+      token_hash: tokenHash,
+      type: "recovery",
+    });
+    if (error) throw new Error(authErrorMessage(error));
+    return data;
   },
 
   async resendConfirmation(email: string) {
