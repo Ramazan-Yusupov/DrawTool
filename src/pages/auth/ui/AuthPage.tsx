@@ -6,7 +6,7 @@ import { authActions } from "@/features/auth";
 import { ROUTE_PATHS } from "@/app/routes/routePaths";
 import { Button } from "@/shared/ui";
 
-type AuthPageProps = { mode: "login" | "register" };
+type AuthPageProps = { mode: "forgot" | "login" | "register" | "reset" };
 
 export function AuthPage({ mode }: AuthPageProps) {
   const session = useSession();
@@ -14,11 +14,14 @@ export function AuthPage({ mode }: AuthPageProps) {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordConfirmation, setPasswordConfirmation] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isRegister = mode === "register";
+  const isForgot = mode === "forgot";
+  const isReset = mode === "reset";
 
   useEffect(() => {
     function closeOnEscape(event: KeyboardEvent) {
@@ -28,7 +31,7 @@ export function AuthPage({ mode }: AuthPageProps) {
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [navigate]);
 
-  if (session.status === "authenticated") {
+  if (session.status === "authenticated" && !isReset) {
     return <Navigate replace to={ROUTE_PATHS.board} />;
   }
 
@@ -37,11 +40,11 @@ export function AuthPage({ mode }: AuthPageProps) {
     setError(null);
     setMessage(null);
 
-    if (!email.trim() || !email.includes("@")) {
+    if (!isReset && (!email.trim() || !email.includes("@"))) {
       setError("Введите корректный email.");
       return;
     }
-    if (password.length < 8) {
+    if (!isForgot && password.length < 8) {
       setError("Пароль должен содержать не менее 8 символов.");
       return;
     }
@@ -49,10 +52,25 @@ export function AuthPage({ mode }: AuthPageProps) {
       setError("Введите имя профиля.");
       return;
     }
+    if (isReset && password !== passwordConfirmation) {
+      setError("Пароли не совпадают.");
+      return;
+    }
 
     setIsSubmitting(true);
     try {
-      if (isRegister) {
+      if (isForgot) {
+        await authActions.requestPasswordReset(email);
+        setMessage("Если аккаунт существует, письмо для восстановления отправлено.");
+      } else if (isReset) {
+        if (session.status !== "authenticated") {
+          setError("Ссылка восстановления недействительна или устарела.");
+          return;
+        }
+        await authActions.updatePassword(password);
+        setMessage("Пароль изменён. Вы уже вошли в аккаунт.");
+        window.setTimeout(() => navigate(ROUTE_PATHS.board, { replace: true }), 900);
+      } else if (isRegister) {
         const data = await authActions.signUp(email, password, displayName);
         if (data.session) {
           navigate(ROUTE_PATHS.board, { replace: true });
@@ -87,10 +105,16 @@ export function AuthPage({ mode }: AuthPageProps) {
         </div>
 
         <h1 className="m-0 text-2xl font-semibold text-text" id="auth-title">
-          {isRegister ? "Создать аккаунт" : "Войти в аккаунт"}
+          {isForgot ? "Восстановить пароль" : isReset ? "Новый пароль" : isRegister ? "Создать аккаунт" : "Войти в аккаунт"}
         </h1>
         <p className="mb-6 mt-2 text-sm text-text-muted">
-          {isRegister ? "Создайте профиль — локальные проекты останутся на этом устройстве." : "Продолжите работу со своими проектами."}
+          {isForgot
+            ? "Мы отправим безопасную ссылку на вашу почту."
+            : isReset
+              ? "Придумайте новый пароль длиной не менее 8 символов."
+              : isRegister
+                ? "Создайте профиль — локальные проекты останутся на этом устройстве."
+                : "Продолжите работу со своими проектами."}
         </p>
 
         <form className="space-y-4" onSubmit={handleSubmit}>
@@ -100,11 +124,13 @@ export function AuthPage({ mode }: AuthPageProps) {
               <input autoComplete="name" className="mt-1.5 h-11 w-full rounded-lg border border-border bg-control px-3 text-text outline-none placeholder:text-text-muted focus:border-accent" maxLength={100} onChange={(event) => setDisplayName(event.target.value)} placeholder="Как к вам обращаться" value={displayName} />
             </label>
           )}
-          <label className="block text-sm text-text">
-            Email
-            <input autoComplete="email" className="mt-1.5 h-11 w-full rounded-lg border border-border bg-control px-3 text-text outline-none placeholder:text-text-muted focus:border-accent" inputMode="email" onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" type="email" value={email} />
-          </label>
-          <div className="block text-sm text-text">
+          {!isReset && (
+            <label className="block text-sm text-text">
+              Email
+              <input autoComplete="email" className="mt-1.5 h-11 w-full rounded-lg border border-border bg-control px-3 text-text outline-none placeholder:text-text-muted focus:border-accent" inputMode="email" onChange={(event) => setEmail(event.target.value)} placeholder="name@example.com" type="email" value={email} />
+            </label>
+          )}
+          {!isForgot && <div className="block text-sm text-text">
             <label htmlFor="auth-password">Пароль</label>
             <span className="relative mt-1.5 block">
               <input autoComplete={isRegister ? "new-password" : "current-password"} className="h-11 w-full rounded-lg border border-border bg-control px-3 pr-11 text-text outline-none placeholder:text-text-muted focus:border-accent" id="auth-password" minLength={8} onChange={(event) => setPassword(event.target.value)} placeholder="Не менее 8 символов" type={showPassword ? "text" : "password"} value={password} />
@@ -112,20 +138,45 @@ export function AuthPage({ mode }: AuthPageProps) {
                 {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
               </Button>
             </span>
-          </div>
+          </div>}
+          {isReset && (
+            <label className="block text-sm text-text">
+              Повторите пароль
+              <input autoComplete="new-password" className="mt-1.5 h-11 w-full rounded-lg border border-border bg-control px-3 text-text outline-none placeholder:text-text-muted focus:border-accent" minLength={8} onChange={(event) => setPasswordConfirmation(event.target.value)} placeholder="Повторите новый пароль" type={showPassword ? "text" : "password"} value={passwordConfirmation} />
+            </label>
+          )}
 
           {error && <p aria-live="polite" className="m-0 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300" role="alert">{error}</p>}
           {message && <p aria-live="polite" className="m-0 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">{message}</p>}
 
           <Button className="h-11 w-full rounded-lg bg-accent px-4 font-medium text-canvas hover:brightness-110" disabled={isSubmitting || session.status === "loading"} type="submit">
-            {isSubmitting ? "Подождите…" : isRegister ? "Зарегистрироваться" : "Войти"}
+            {isSubmitting ? "Подождите…" : isForgot ? "Отправить ссылку" : isReset ? "Сохранить новый пароль" : isRegister ? "Зарегистрироваться" : "Войти"}
           </Button>
         </form>
 
+        {mode === "login" && (
+          <div className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-2 text-sm">
+            <Link className="text-accent hover:underline" to={ROUTE_PATHS.forgotPassword}>Забыли пароль?</Link>
+            <Button className="p-0 text-accent hover:underline" disabled={isSubmitting} onClick={() => {
+              setError(null);
+              setMessage(null);
+              if (!email.trim() || !email.includes("@")) {
+                setError("Введите email, затем повторите отправку письма.");
+                return;
+              }
+              setIsSubmitting(true);
+              void authActions.resendConfirmation(email)
+                .then(() => setMessage("Письмо подтверждения отправлено повторно."))
+                .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : "Не удалось отправить письмо."))
+                .finally(() => setIsSubmitting(false));
+            }} type="button">Отправить подтверждение ещё раз</Button>
+          </div>
+        )}
+
         <p className="mb-0 mt-6 text-center text-sm text-text-muted">
-          {isRegister ? "Уже есть аккаунт?" : "Нет аккаунта?"}{" "}
-          <Link className="font-medium text-accent hover:underline" to={isRegister ? ROUTE_PATHS.login : ROUTE_PATHS.register}>
-            {isRegister ? "Войти" : "Создать"}
+          {isForgot || isReset ? "Вернуться к входу?" : isRegister ? "Уже есть аккаунт?" : "Нет аккаунта?"}{" "}
+          <Link className="font-medium text-accent hover:underline" to={isForgot || isReset || isRegister ? ROUTE_PATHS.login : ROUTE_PATHS.register}>
+            {isForgot || isReset || isRegister ? "Войти" : "Создать"}
           </Link>
         </p>
       </section>

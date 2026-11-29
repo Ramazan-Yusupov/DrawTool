@@ -81,6 +81,31 @@ export const authActions = {
     return data;
   },
 
+  async requestPasswordReset(email: string) {
+    const supabase = await requireSupabase();
+    const { error } = await supabase.auth.resetPasswordForEmail(
+      email.trim().toLowerCase(),
+      { redirectTo: `${window.location.origin}/reset-password` },
+    );
+    if (error) throw new Error(authErrorMessage(error));
+  },
+
+  async updatePassword(password: string) {
+    const supabase = await requireSupabase();
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw new Error(authErrorMessage(error));
+  },
+
+  async resendConfirmation(email: string) {
+    const supabase = await requireSupabase();
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: email.trim().toLowerCase(),
+      options: { emailRedirectTo: window.location.origin },
+    });
+    if (error) throw new Error(authErrorMessage(error));
+  },
+
   async signOut() {
     const supabase = await requireSupabase();
     const { error } = await supabase.auth.signOut();
