@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { sceneStore } from "@/entities/scene";
 import { sessionStore } from "@/entities/session";
 import {
   clearProjectDeletions,
@@ -15,6 +16,17 @@ import {
   uploadCloudProjects,
 } from "./cloudProjectRepository";
 import { cloudSyncStore } from "./cloudSyncStore";
+
+const REMOTE_APPLY_IDLE_MS = 4_000;
+
+function getRealtimeVersion(payload: unknown) {
+  if (!payload || typeof payload !== "object" || !("new" in payload)) return null;
+  const row = payload.new;
+  if (!row || typeof row !== "object") return null;
+  if (!("id" in row) || typeof row.id !== "string") return null;
+  if (!("updated_at" in row) || typeof row.updated_at !== "number") return null;
+  return { id: row.id, updatedAt: row.updated_at };
+}
 
 function syncErrorMessage(reason: unknown) {
   return reason instanceof Error
@@ -56,6 +68,10 @@ export function useCloudProjectSync() {
     let syncing = false;
     let uploading = false;
     let pendingPull = false;
+    let applyingCloud = false;
+    let lastLocalSceneChangeAt = 0;
+    let remoteApplyTimer: number | null = null;
+    const outgoingVersions = new Map<string, number>();
 
     function workspaceChanged(left: DrawToolProject[], right: DrawToolProject[]) {
       if (left.length !== right.length) return true;
@@ -78,8 +94,9 @@ export function useCloudProjectSync() {
       }
 
       syncing = true;
-      cloudSyncStore.set({ status: "syncing" });
+      if (uploadMerged) cloudSyncStore.set({ status: "syncing" });
       try {
+        let appliedChange = false;
         const localProjects = uploadMerged
           ? await projectStore.getWorkspaceProjects()
           : await projectStore.getStoredWorkspaceProjects();
@@ -92,18 +109,50 @@ export function useCloudProjectSync() {
         );
 
         if (mergedProjects.length > 0 && workspaceChanged(localProjects, mergedProjects)) {
-          await projectStore.replaceWorkspaceProjects(
-            mergedProjects,
-            projectStore.get().activeProjectId,
-          );
+          const activeProjectId = projectStore.get().activeProjectId;
+          const localActive = localProjects.find(({ id }) => id === activeProjectId);
+          const mergedActive = mergedProjects.find(({ id }) => id === activeProjectId);
+          const activeProjectChanged = localActive?.updatedAt !== mergedActive?.updatedAt;
+          const idleFor = Date.now() - lastLocalSceneChangeAt;
+
+          if (!uploadMerged && activeProjectChanged && idleFor < REMOTE_APPLY_IDLE_MS) {
+            if (remoteApplyTimer !== null) window.clearTimeout(remoteApplyTimer);
+            remoteApplyTimer = window.setTimeout(() => {
+              remoteApplyTimer = null;
+              void pullCloudChanges(false);
+            }, REMOTE_APPLY_IDLE_MS - idleFor);
+            return;
+          }
+
+          cloudSyncStore.set({ status: "syncing" });
+          applyingCloud = true;
+          try {
+            await projectStore.replaceWorkspaceProjects(
+              mergedProjects,
+              activeProjectId,
+              {
+                applyActiveProject: activeProjectChanged,
+                closeSidebar: false,
+                preserveSelection: true,
+                suppressPersistence: true,
+              },
+            );
+            appliedChange = true;
+          } finally {
+            applyingCloud = false;
+          }
         }
 
         if (uploadMerged && mergedProjects.length > 0) {
+          localDeletions.forEach(({ id, deletedAt }) => outgoingVersions.set(id, deletedAt));
+          mergedProjects.forEach(({ id, updatedAt }) => outgoingVersions.set(id, updatedAt));
           await uploadCloudDeletions(localDeletions);
           clearProjectDeletions(localDeletions.map(({ id }) => id));
           await uploadCloudProjects(mergedProjects);
         }
-        cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
+        if (uploadMerged || appliedChange) {
+          cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
+        }
       } catch (reason) {
         if (uploadMerged) initializedUserId = null;
         cloudSyncStore.set(
@@ -147,7 +196,14 @@ export function useCloudProjectSync() {
             table: "projects",
             filter: `user_id=eq.${userId}`,
           },
-          () => void pullCloudChanges(false),
+          (payload) => {
+            const version = getRealtimeVersion(payload);
+            if (version && outgoingVersions.get(version.id) === version.updatedAt) {
+              outgoingVersions.delete(version.id);
+              return;
+            }
+            void pullCloudChanges(false);
+          },
         )
         .subscribe();
 
@@ -178,9 +234,12 @@ export function useCloudProjectSync() {
       cloudSyncStore.set({ status: "syncing" });
       try {
         const deletions = getProjectDeletions();
+        const projects = await projectStore.getWorkspaceProjects();
+        deletions.forEach(({ id, deletedAt }) => outgoingVersions.set(id, deletedAt));
+        projects.forEach(({ id, updatedAt }) => outgoingVersions.set(id, updatedAt));
         await uploadCloudDeletions(deletions);
         clearProjectDeletions(deletions.map(({ id }) => id));
-        await uploadCloudProjects(await projectStore.getWorkspaceProjects());
+        await uploadCloudProjects(projects);
         cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
       } catch (reason) {
         cloudSyncStore.set(
@@ -195,7 +254,7 @@ export function useCloudProjectSync() {
           void pullCloudChanges(false);
         }
       }
-    }, 1_200);
+    }, 2_500);
 
     function handleSessionChange() {
       if (sessionStore.get().status !== "authenticated") {
@@ -211,11 +270,14 @@ export function useCloudProjectSync() {
 
     function handleProjectChange() {
       initializeForSession();
-      if (initializedUserId) upload();
+      if (initializedUserId && !applyingCloud) upload();
     }
 
     const unsubscribeSession = sessionStore.subscribe(handleSessionChange);
     const unsubscribeProjects = projectStore.subscribe(handleProjectChange);
+    const unsubscribeScene = sceneStore.subscribe(() => {
+      if (!applyingCloud) lastLocalSceneChangeAt = Date.now();
+    });
     function handleOffline() {
       if (sessionStore.get().status === "authenticated") {
         cloudSyncStore.set({ status: "offline" });
@@ -231,19 +293,19 @@ export function useCloudProjectSync() {
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    const pollingId = window.setInterval(() => void pullCloudChanges(false), 30_000);
     initializeForSession();
 
     return () => {
       disposed = true;
       upload.cancel();
-      window.clearInterval(pollingId);
+      if (remoteApplyTimer !== null) window.clearTimeout(remoteApplyTimer);
       removeRealtimeChannel?.();
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       unsubscribeSession();
       unsubscribeProjects();
+      unsubscribeScene();
     };
   }, []);
 }

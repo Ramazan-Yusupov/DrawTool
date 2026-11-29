@@ -34,6 +34,7 @@ let state: ProjectsState = {
 };
 
 const listeners = new Set<ProjectsListener>();
+let sceneHydrationVersion = 0;
 
 function notify() {
   listeners.forEach((listener) => listener());
@@ -90,7 +91,14 @@ function setActiveProjectId(id: string | null) {
   setState({ activeProjectId: id });
 }
 
-function applyProjectToScene(project: DrawToolProject) {
+function applyProjectToScene(
+  project: DrawToolProject,
+  options: { preserveSelection?: boolean } = {},
+) {
+  sceneHydrationVersion += 1;
+  const selectedIds = options.preserveSelection
+    ? selectionStore.get().elementIds
+    : [];
   const elements = attachAllFrameChildren(project.elements);
   sceneStore.setScene({
     activeLayerId: project.activeLayerId ?? "",
@@ -98,7 +106,12 @@ function applyProjectToScene(project: DrawToolProject) {
     layers: project.layers ?? [],
   });
   viewportStore.set(project.viewport ?? createViewport());
-  selectionStore.clear();
+  if (options.preserveSelection) {
+    const availableIds = new Set(elements.map((element) => element.id));
+    selectionStore.setElementIds(selectedIds.filter((id) => availableIds.has(id)));
+  } else {
+    selectionStore.clear();
+  }
   historyStore.clear();
 }
 
@@ -110,6 +123,10 @@ export const projectStore = {
   subscribe(listener: ProjectsListener) {
     listeners.add(listener);
     return () => listeners.delete(listener);
+  },
+
+  getSceneHydrationVersion() {
+    return sceneHydrationVersion;
   },
 
   openSidebar() {
@@ -209,12 +226,19 @@ export const projectStore = {
   async replaceWorkspaceProjects(
     projects: DrawToolProject[],
     activeProjectId: string | null,
+    options: {
+      applyActiveProject?: boolean;
+      closeSidebar?: boolean;
+      preserveSelection?: boolean;
+      suppressPersistence?: boolean;
+    } = {},
   ) {
     if (projects.length === 0 || projects.length > MAX_PROJECTS) {
       return false;
     }
 
     try {
+      if (options.suppressPersistence) sceneHydrationVersion += 1;
       await replaceAllProjects(projects);
       const summaries = await getProjects();
       const nextActiveProjectId = summaries.some((project) => project.id === activeProjectId)
@@ -224,8 +248,10 @@ export const projectStore = {
         ? await getProjectById(nextActiveProjectId)
         : null;
 
-      if (nextActiveProject) {
-        applyProjectToScene(nextActiveProject);
+      if (nextActiveProject && options.applyActiveProject !== false) {
+        applyProjectToScene(nextActiveProject, {
+          preserveSelection: options.preserveSelection,
+        });
       }
 
       writeLocalStorage(ACTIVE_PROJECT_STORAGE_KEY, nextActiveProjectId);
@@ -233,7 +259,7 @@ export const projectStore = {
         ...state,
         activeProjectId: nextActiveProjectId,
         projects: summaries,
-        isSidebarOpen: false,
+        isSidebarOpen: options.closeSidebar === false ? state.isSidebarOpen : false,
       };
       notify();
       return true;

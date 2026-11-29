@@ -11,15 +11,39 @@ import { workspacePersistenceStore } from "./workspacePersistenceStore";
 export function useWorkspaceAutoSave() {
   useEffect(() => {
     void workspacePersistenceStore.initialize();
+    let sceneHydrationVersion = projectStore.getSceneHydrationVersion();
+    let viewportHydrationVersion = sceneHydrationVersion;
+    let projectHydrationVersion = sceneHydrationVersion;
 
     const persist = debounce(() => {
       void workspacePersistenceStore.saveNow();
     }, 650);
 
     const unsubscribers = [
-      sceneStore.subscribe(persist),
-      viewportStore.subscribe(persist),
-      projectStore.subscribe(persist),
+      sceneStore.subscribe(() => {
+        const nextVersion = projectStore.getSceneHydrationVersion();
+        if (nextVersion !== sceneHydrationVersion) {
+          sceneHydrationVersion = nextVersion;
+          return;
+        }
+        persist();
+      }),
+      viewportStore.subscribe(() => {
+        const nextVersion = projectStore.getSceneHydrationVersion();
+        if (nextVersion !== viewportHydrationVersion) {
+          viewportHydrationVersion = nextVersion;
+          return;
+        }
+        persist();
+      }),
+      projectStore.subscribe(() => {
+        const nextVersion = projectStore.getSceneHydrationVersion();
+        if (nextVersion !== projectHydrationVersion) {
+          projectHydrationVersion = nextVersion;
+          return;
+        }
+        persist();
+      }),
       toolStore.subscribe(persist),
       toolSettingsStore.subscribe(persist),
     ];
