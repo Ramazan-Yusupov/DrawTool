@@ -75,24 +75,21 @@ export async function loadCloudProjects(userId: string) {
   return { deletions, projects };
 }
 
-export async function uploadCloudProjects(userId: string, projects: DrawToolProject[]) {
+export async function uploadCloudProjects(projects: DrawToolProject[]) {
   const supabase = await getSupabaseClient();
   if (!supabase) throw new Error("Supabase не настроен.");
 
   for (let index = 0; index < projects.length; index += UPLOAD_BATCH_SIZE) {
     const rows = projects.slice(index, index + UPLOAD_BATCH_SIZE).map((project) => ({
-      user_id: userId,
       id: project.id,
       name: (project.name.trim() || "Новый проект").slice(0, MAX_NAME_LENGTH),
       created_at: project.createdAt,
       updated_at: project.updatedAt,
       payload: project as unknown as Json,
-      deleted_at: null,
-      synced_at: new Date().toISOString(),
     }));
-    const { error } = await supabase
-      .from("projects")
-      .upsert(rows, { onConflict: "user_id,id" });
+    const { error } = await supabase.rpc("apply_project_updates", {
+      projects: rows,
+    });
     if (error) throw new Error(`Не удалось сохранить проекты в облаке: ${error.message}`);
   }
 }

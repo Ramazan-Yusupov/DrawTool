@@ -77,6 +77,10 @@ export type Database = {
         Args: { deletions: Json };
         Returns: undefined;
       };
+      apply_project_updates: {
+        Args: { projects: Json };
+        Returns: undefined;
+      };
     };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;

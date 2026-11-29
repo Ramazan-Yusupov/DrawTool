@@ -7,6 +7,7 @@ import {
   projectStore,
 } from "@/features/projects";
 import type { DrawToolProject } from "@/features/projects";
+import { getSupabaseClient } from "@/shared/api";
 import { debounce } from "@/shared/lib";
 import {
   loadCloudProjects,
@@ -49,9 +50,125 @@ export function mergeProjects(
 export function useCloudProjectSync() {
   useEffect(() => {
     let disposed = false;
-    let activeUserId: string | null = null;
+    let initializedUserId: string | null = null;
+    let realtimeUserId: string | null = null;
+    let removeRealtimeChannel: (() => void) | null = null;
     let syncing = false;
     let uploading = false;
+    let pendingPull = false;
+
+    function workspaceChanged(left: DrawToolProject[], right: DrawToolProject[]) {
+      if (left.length !== right.length) return true;
+      const rightById = new Map(right.map((project) => [project.id, project.updatedAt]));
+      return left.some((project) => rightById.get(project.id) !== project.updatedAt);
+    }
+
+    async function pullCloudChanges(uploadMerged: boolean) {
+      const session = sessionStore.get();
+      if (
+        disposed ||
+        session.status !== "authenticated" ||
+        !projectStore.get().isReady
+      ) {
+        return;
+      }
+      if (syncing || uploading) {
+        pendingPull = true;
+        return;
+      }
+
+      syncing = true;
+      cloudSyncStore.set({ status: "syncing" });
+      try {
+        const localProjects = uploadMerged
+          ? await projectStore.getWorkspaceProjects()
+          : await projectStore.getStoredWorkspaceProjects();
+        const cloud = await loadCloudProjects(session.user.id);
+        const localDeletions = getProjectDeletions();
+        const mergedProjects = mergeProjects(
+          localProjects,
+          cloud.projects,
+          [...cloud.deletions, ...localDeletions],
+        );
+
+        if (mergedProjects.length > 0 && workspaceChanged(localProjects, mergedProjects)) {
+          await projectStore.replaceWorkspaceProjects(
+            mergedProjects,
+            projectStore.get().activeProjectId,
+          );
+        }
+
+        if (uploadMerged && mergedProjects.length > 0) {
+          await uploadCloudDeletions(localDeletions);
+          clearProjectDeletions(localDeletions.map(({ id }) => id));
+          await uploadCloudProjects(mergedProjects);
+        }
+        cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
+      } catch (reason) {
+        if (uploadMerged) initializedUserId = null;
+        cloudSyncStore.set(
+          navigator.onLine
+            ? { status: "error", message: syncErrorMessage(reason) }
+            : { status: "offline" },
+        );
+      } finally {
+        syncing = false;
+        if (pendingPull && !disposed) {
+          pendingPull = false;
+          void pullCloudChanges(false);
+        }
+      }
+    }
+
+    async function ensureRealtimeSubscription() {
+      const session = sessionStore.get();
+      if (
+        disposed ||
+        session.status !== "authenticated" ||
+        realtimeUserId === session.user.id
+      ) {
+        return;
+      }
+
+      removeRealtimeChannel?.();
+      removeRealtimeChannel = null;
+      realtimeUserId = session.user.id;
+      const userId = session.user.id;
+      const supabase = await getSupabaseClient();
+      if (!supabase || disposed || sessionStore.get().user?.id !== userId) return;
+
+      const channel = supabase
+        .channel(`projects:${userId}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "*",
+            schema: "public",
+            table: "projects",
+            filter: `user_id=eq.${userId}`,
+          },
+          () => void pullCloudChanges(false),
+        )
+        .subscribe();
+
+      removeRealtimeChannel = () => {
+        void supabase.removeChannel(channel);
+      };
+    }
+
+    function initializeForSession() {
+      const session = sessionStore.get();
+      if (
+        session.status !== "authenticated" ||
+        !projectStore.get().isReady ||
+        initializedUserId === session.user.id
+      ) {
+        return;
+      }
+      initializedUserId = session.user.id;
+      void ensureRealtimeSubscription();
+      void pullCloudChanges(true);
+    }
 
     const upload = debounce(async () => {
       const session = sessionStore.get();
@@ -63,7 +180,7 @@ export function useCloudProjectSync() {
         const deletions = getProjectDeletions();
         await uploadCloudDeletions(deletions);
         clearProjectDeletions(deletions.map(({ id }) => id));
-        await uploadCloudProjects(session.user.id, await projectStore.getWorkspaceProjects());
+        await uploadCloudProjects(await projectStore.getWorkspaceProjects());
         cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
       } catch (reason) {
         cloudSyncStore.set(
@@ -73,63 +190,28 @@ export function useCloudProjectSync() {
         );
       } finally {
         uploading = false;
+        if (pendingPull && !disposed) {
+          pendingPull = false;
+          void pullCloudChanges(false);
+        }
       }
     }, 1_200);
 
-    async function synchronize() {
-      const session = sessionStore.get();
-      if (
-        disposed ||
-        session.status !== "authenticated" ||
-        !projectStore.get().isReady ||
-        syncing ||
-        activeUserId === session.user.id
-      ) {
-        return;
-      }
-
-      syncing = true;
-      activeUserId = session.user.id;
-      cloudSyncStore.set({ status: "syncing" });
-      try {
-        const localProjects = await projectStore.getWorkspaceProjects();
-        const cloud = await loadCloudProjects(session.user.id);
-        const localDeletions = getProjectDeletions();
-        const allDeletions = [...cloud.deletions, ...localDeletions];
-        const mergedProjects = mergeProjects(localProjects, cloud.projects, allDeletions);
-        const activeProjectId = projectStore.get().activeProjectId;
-
-        if (mergedProjects.length > 0) {
-          await projectStore.replaceWorkspaceProjects(mergedProjects, activeProjectId);
-          await uploadCloudDeletions(localDeletions);
-          clearProjectDeletions(localDeletions.map(({ id }) => id));
-          await uploadCloudProjects(session.user.id, mergedProjects);
-        }
-        cloudSyncStore.set({ status: "synced", syncedAt: Date.now() });
-      } catch (reason) {
-        activeUserId = null;
-        cloudSyncStore.set(
-          navigator.onLine
-            ? { status: "error", message: syncErrorMessage(reason) }
-            : { status: "offline" },
-        );
-      } finally {
-        syncing = false;
-      }
-    }
-
     function handleSessionChange() {
       if (sessionStore.get().status !== "authenticated") {
-        activeUserId = null;
+        initializedUserId = null;
+        realtimeUserId = null;
+        removeRealtimeChannel?.();
+        removeRealtimeChannel = null;
         upload.cancel();
         cloudSyncStore.set({ status: "local" });
       }
-      void synchronize();
+      initializeForSession();
     }
 
     function handleProjectChange() {
-      void synchronize();
-      if (activeUserId) upload();
+      initializeForSession();
+      if (initializedUserId) upload();
     }
 
     const unsubscribeSession = sessionStore.subscribe(handleSessionChange);
@@ -140,18 +222,26 @@ export function useCloudProjectSync() {
       }
     }
     function handleOnline() {
-      activeUserId = null;
-      void synchronize();
+      void ensureRealtimeSubscription();
+      void pullCloudChanges(false);
+    }
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") void pullCloudChanges(false);
     }
     window.addEventListener("offline", handleOffline);
     window.addEventListener("online", handleOnline);
-    void synchronize();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const pollingId = window.setInterval(() => void pullCloudChanges(false), 30_000);
+    initializeForSession();
 
     return () => {
       disposed = true;
       upload.cancel();
+      window.clearInterval(pollingId);
+      removeRealtimeChannel?.();
       window.removeEventListener("offline", handleOffline);
       window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       unsubscribeSession();
       unsubscribeProjects();
     };

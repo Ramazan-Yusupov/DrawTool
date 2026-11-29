@@ -202,6 +202,10 @@ export const projectStore = {
     return getAllProjects();
   },
 
+  async getStoredWorkspaceProjects() {
+    return getAllProjects();
+  },
+
   async replaceWorkspaceProjects(
     projects: DrawToolProject[],
     activeProjectId: string | null,
